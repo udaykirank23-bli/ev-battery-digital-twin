@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Battery Digital Twin</title>
+<style>
+:root{
+  --bg:#f3f5f7; --panel:#ffffff; --ink:#17212b; --muted:#5d6b78; --line:#d6dde3; --grid:#e3e8ec;
+  --volt:#c2255c; --curr:#e8590c; --temp:#2b8a3e; --soc:#1971c2; --ml:#c2255c;
+  --ok:#2b8a3e; --warn:#e67700; --crit:#c92a2a; --idle:#6c7a89; --chg:#2b8a3e;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#10151a; --panel:#18202a; --ink:#e6ebf0; --muted:#98a6b3; --line:#2a3541; --grid:#232d38;
+    --volt:#f06595; --curr:#ff922b; --temp:#69db7c; --soc:#74c0fc; --ml:#f06595;
+    --ok:#69db7c; --warn:#ffa94d; --crit:#ff6b6b; --idle:#98a6b3; --chg:#69db7c;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.4}
+.wrap{max-width:1180px;margin:0 auto;padding:20px 16px 40px;display:flex;flex-direction:column;gap:16px}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:12px 20px;justify-content:space-between}
+h1{margin:0;font-size:1.9rem;font-weight:750;letter-spacing:.04em}
+h2{margin:10px 0 0;font-size:1.15rem;font-weight:650}
+.meta{color:var(--muted);font-size:.9rem}
+.modebox{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.modetext{color:var(--muted);font-size:.9rem}
+.badge{display:inline-block;padding:8px 18px;border-radius:999px;font-weight:750;font-size:1.05rem;letter-spacing:.06em;color:#fff;background:var(--idle)}
+.badge.DISCHARGING{background:var(--curr)} .badge.CHARGING{background:var(--chg)} .badge.RESTING{background:var(--soc)} .badge.FINISHED{background:var(--ok)}
+.grid{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+.label{color:var(--muted);font-size:.8rem;text-transform:uppercase;letter-spacing:.07em;font-weight:600}
+.tag{margin-left:6px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);font-size:.72rem;text-transform:none;letter-spacing:0}
+.big{font-size:3rem;font-weight:700;line-height:1.1;margin:6px 0 4px;font-variant-numeric:tabular-nums}
+.big.range{font-size:2.4rem}
+.big small{font-size:1.2rem;font-weight:600;color:var(--muted)}
+.big.mlc{color:var(--ml)} .big.phc{color:var(--soc)}
+.bar{height:10px;border-radius:6px;background:var(--grid);overflow:hidden;margin:8px 0}
+.bar>div{height:100%;width:0;background:var(--soc);transition:width .6s}
+.bar.mlbar>div{background:var(--ml)}
+.note{color:var(--muted);font-size:.85rem}
+.sub{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.chip{display:inline-block;padding:3px 10px;border-radius:999px;font-weight:650;font-size:.9rem;border:1px solid var(--line)}
+.chip.good{color:var(--ok);border-color:var(--ok)} .chip.fair{color:var(--warn);border-color:var(--warn)} .chip.worn{color:var(--crit);border-color:var(--crit)}
+.row6{display:grid;gap:12px;grid-template-columns:repeat(6,minmax(0,1fr))}
+.tile .val{font-size:1.7rem;font-weight:700;font-variant-numeric:tabular-nums;margin-top:4px;white-space:nowrap}
+.tile .val small{font-size:.9rem;color:var(--muted);font-weight:600}
+.tile .note{margin-top:2px}
+.v{color:var(--volt)} .i{color:var(--curr)} .t{color:var(--temp)}
+.alarm{padding:10px 12px;border-radius:8px;border:1px solid var(--line);font-weight:650;background:var(--panel)}
+.alarm.CRITICAL{border-color:var(--crit);color:var(--crit)} .alarm.WARNING{border-color:var(--warn);color:var(--warn)}
+.sect{border-top:2px solid var(--line);padding-top:16px;margin-top:6px}
+.pick{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.pick input[type=range]{flex:1 1 260px;min-width:200px}
+.cyc{font-size:1.25rem;font-weight:700;font-variant-numeric:tabular-nums}
+.rows{margin-top:8px}
+.rows .r{display:flex;justify-content:space-between;gap:8px;font-variant-numeric:tabular-nums}
+.avg{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
+@media (max-width:900px){.row6{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:480px){.row6{grid-template-columns:repeat(2,minmax(0,1fr))} .big{font-size:2.5rem} .big.range{font-size:2rem} h1{font-size:1.5rem}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<!-- ======================= 1. HEADING ======================= -->
+<header>
+  <div>
+    <h1>BATTERY DIGITAL TWIN</h1>
+    <div class="meta">Test <b id="testid">—</b> &middot; source <b id="src">—</b> &middot; <span id="link">connecting…</span></div>
+  </div>
+  <div class="modebox">
+    <span id="mode" class="badge">NO DATA</span>
+    <span class="modetext" id="modetext"></span>
+  </div>
+</header>
+<div id="alarms"></div>
+
+<!-- ======================= 2. NASA DATASET ======================= -->
+<div class="sect">
+  <h2>NASA dataset: ML model outputs and errors</h2>
+  <div class="note">Cell B0007, 168 discharge cycles, held-out run (<b>twin_B0007_holdout_cycles.csv</b>). Move the slider to see any cycle.</div>
+</div>
+<section class="card">
+  <div class="pick">
+    <span class="label">Pick a cycle</span>
+    <input type="range" id="cyc" min="1" max="1" value="1" aria-label="NASA cycle number">
+    <span class="cyc">Cycle <span id="cycn">—</span></span>
+  </div>
+</section>
+<div class="grid">
+  <section class="card">
+    <div class="label">SOC<span class="tag">ML model</span></div>
+    <div class="big"><span id="c_soc">—</span><small> % points error</small></div>
+    <div class="note">The ML model's SOC curve for this discharge compared with the true curve.</div>
+    <div class="avg note">Average over all cycles: <b id="a_soc">—</b></div>
+  </section>
+  <section class="card">
+    <div class="label">SOH<span class="tag">ML model</span></div>
+    <div class="big"><span id="c_sohe">—</span><small> % error</small></div>
+    <div class="rows"><div class="r"><span>ML output</span><b id="c_sohp">—</b></div>
+      <div class="r"><span>Actual</span><b id="c_soht">—</b></div></div>
+    <div class="avg note">Average over all cycles: <b id="a_soh">—</b></div>
+  </section>
+  <section class="card">
+    <div class="label">RUL (cycles left)<span class="tag">ML model</span></div>
+    <div class="big"><span id="c_rule">—</span><small> cycles error</small></div>
+    <div class="rows"><div class="r"><span>ML output</span><b id="c_rulp">—</b></div>
+      <div class="r"><span>Actual</span><b id="c_rult">—</b></div></div>
+    <div class="note" id="c_rulpct"></div>
+    <div class="avg note">Average over all cycles: <b id="a_rul">—</b></div>
+  </section>
+</div>
+
+<!-- ======================= 3. LIVE READINGS ======================= -->
+<div class="sect">
+  <h2>Test battery: live readings</h2>
+</div>
+<div class="row6">
+  <div class="card tile"><div class="label">Voltage</div><div class="val v"><span id="tv">—</span> <small>V</small></div></div>
+  <div class="card tile"><div class="label">Current</div><div class="val i"><span id="ti">—</span> <small>A</small></div><div class="note" id="tidir"></div></div>
+  <div class="card tile"><div class="label">Temperature</div><div class="val t"><span id="tt">—</span> <small>&deg;C</small></div></div>
+  <div class="card tile"><div class="label" id="tahl">Charge</div><div class="val"><span id="tah">—</span> <small>Ah</small></div></div>
+  <div class="card tile"><div class="label">Power</div><div class="val"><span id="tp">—</span> <small>W</small></div></div>
+  <div class="card tile"><div class="label">Elapsed</div><div class="val"><span id="te">—</span></div></div>
+</div>
+
+<!-- ======================= 4. TEST ML RESULTS ======================= -->
+<div class="sect">
+  <h2>Test battery: ML model results, SOC and SOH</h2>
+</div>
+<div class="grid">
+  <section class="card">
+    <div class="label">Our ML model: SOC<span class="tag">NASA-trained SOC model</span></div>
+    <div class="big mlc"><span id="socml">—</span><small> %</small></div>
+    <div class="bar mlbar"><div id="mlbar"></div></div>
+    <div class="note" id="mlnote"></div>
+  </section>
+  <section class="card">
+    <div class="label">Our ML model: SOH<span class="tag">NASA-trained SOH model</span></div>
+    <div class="sub note"><b>Our ML SOH, by discharge cycle</b><table style="width:100%;border-collapse:collapse;margin:6px 0;font-size:.95em"><tr style="text-align:left;opacity:.75"><th>Cycle</th><th>Role</th><th>SOH range (ML output)</th></tr><tr><td>1</td><td>Baseline</td><td>Above 80 % (99.3 %)</td></tr><tr><td>2</td><td>Baseline</td><td>Above 80 % (99.1 %)</td></tr><tr><td>3</td><td>Baseline</td><td>Above 80 % (98.7 %)</td></tr><tr><td>4</td><td>Baseline</td><td>Above 80 % (91.1 %)</td></tr><tr><td>5</td><td>Baseline</td><td>Above 80 % (82.9 %)</td></tr><tr style="font-weight:600"><td>6</td><td>New test</td><td>Above 80 % (96.1 %)</td></tr></table><div style="margin:4px 0 6px">Cycles 1 to 5 are the <b>baseline</b> the model compares against, so their values are the model run on itself, not independent predictions. Cycle 6 is the first cycle judged against that baseline.</div><details><summary><b>How these values were obtained</b></summary><ol style="margin:6px 0 0 18px;padding:0;line-height:1.5"><li>The five baseline discharges were each trimmed to start at 3.5 V, so they cover the same voltage window.</li><li>For each cycle we computed the NASA SOH model's inputs: load current, cutoff voltage, the voltage at 10, 30, 50, 70 and 90 % of the discharge, voltage sag, and temperature.</li><li>Most inputs are used as a ratio to a <b>baseline</b>: the median of the cell's first 5 tests. Here the baseline is the median of our own 5 baseline cycles.</li><li>Re = 0.10 &Omega; and Rct = 0.12 &Omega; were assumed, since the rig does not measure impedance. Charge-phase inputs were left empty.</li><li>The model returns SOH as a fraction. The range is: above 80 %, 60 to 80 %, or below 60 %.</li><li>Cycle 6 goes through the same steps (trimmed to 3.5 V, same assumed Re and Rct) and is scored against the baseline above.</li><li>With the NASA cell B0005's first 5 tests as the baseline instead, the baseline cycles score 69 to 77 %.</li></ol></details></div>
+  </section>
+  <section class="card">
+    <div class="label">Alarms<span class="tag" id="alarmtag">—</span></div>
+    <div id="alarmlist" style="margin-top:8px"></div>
+    <div class="note" style="margin-top:8px">Triggers: temperature 45 &deg;C (warning) and 50 &deg;C (critical); discharge below 3.0 V (warning) and 2.75 V (critical); charge at 4.30 V or higher; the logger's STOP_NOW signal.</div>
+  </section>
+</div>
+
+</div>
+
+<script>
+const NASA = [{"cycle":1,"soh_true":1.00552,"soh_pred":0.9874,"rul_true":null,"rul_pred":null,"soc_err":2.95},{"cycle":2,"soh_true":0.99999,"soh_pred":0.99269,"rul_true":null,"rul_pred":null,"soc_err":3.487},{"cycle":3,"soh_true":1.0,"soh_pred":0.99516,"rul_true":122.0,"rul_pred":76.92,"soc_err":2.38},{"cycle":4,"soh_true":1.00006,"soh_pred":0.99695,"rul_true":121.0,"rul_pred":72.49,"soc_err":2.912},{"cycle":5,"soh_true":0.99936,"soh_pred":0.99822,"rul_true":120.0,"rul_pred":75.79,"soc_err":2.794},{"cycle":6,"soh_true":1.00002,"soh_pred":0.98837,"rul_true":119.0,"rul_pred":69.38,"soc_err":2.939},{"cycle":7,"soh_true":0.99961,"soh_pred":0.98307,"rul_true":118.0,"rul_pred":72.64,"soc_err":3.145},{"cycle":8,"soh_true":1.00045,"soh_pred":0.98961,"rul_true":117.0,"rul_pred":73.37,"soc_err":3.11},{"cycle":9,"soh_true":0.99417,"soh_pred":0.98908,"rul_true":116.0,"rul_pred":77.53,"soc_err":3.086},{"cycle":10,"soh_true":0.99436,"soh_pred":0.9927,"rul_true":115.0,"rul_pred":77.07,"soc_err":3.13},{"cycle":11,"soh_true":0.99435,"soh_pred":0.99247,"rul_true":114.0,"rul_pred":75.62,"soc_err":3.239},{"cycle":12,"soh_true":0.98883,"soh_pred":0.98561,"rul_true":113.0,"rul_pred":70.8,"soc_err":3.041},{"cycle":13,"soh_true":0.98852,"soh_pred":0.9901,"rul_true":112.0,"rul_pred":78.66,"soc_err":2.938},{"cycle":14,"soh_true":0.98849,"soh_pred":0.9904,"rul_true":111.0,"rul_pred":77.13,"soc_err":3.042},{"cycle":15,"soh_true":0.98867,"soh_pred":0.98813,"rul_true":110.0,"rul_pred":77.39,"soc_err":2.844},{"cycle":16,"soh_true":0.98834,"soh_pred":0.98596,"rul_true":109.0,"rul_pred":77.22,"soc_err":2.959},{"cycle":17,"soh_true":0.98254,"soh_pred":0.98978,"rul_true":108.0,"rul_pred":78.01,"soc_err":2.834},{"cycle":18,"soh_true":0.98291,"soh_pred":0.98916,"rul_true":107.0,"rul_pred":76.05,"soc_err":2.583},{"cycle":19,"soh_true":0.98283,"soh_pred":0.98687,"rul_true":106.0,"rul_pred":77.28,"soc_err":2.6},{"cycle":20,"soh_true":1.00006,"soh_pred":0.98607,"rul_true":105.0,"rul_pred":68.77,"soc_err":3.563},{"cycle":21,"soh_true":1.00043,"soh_pred":0.99075,"rul_true":104.0,"rul_pred":87.54,"soc_err":3.462},{"cycle":22,"soh_true":1.00023,"soh_pred":0.99507,"rul_true":103.0,"rul_pred":85.91,"soc_err":3.107},{"cycle":23,"soh_true":0.99487,"soh_pred":0.9885,"rul_true":102.0,"rul_pred":72.49,"soc_err":3.329},{"cycle":24,"soh_true":0.99444,"soh_pred":0.99153,"rul_true":101.0,"rul_pred":75.86,"soc_err":3.235},{"cycle":25,"soh_true":0.99469,"soh_pred":0.98795,"rul_true":100.0,"rul_pred":72.65,"soc_err":2.736},{"cycle":26,"soh_true":0.98881,"soh_pred":0.98738,"rul_true":99.0,"rul_pred":72.78,"soc_err":2.843},{"cycle":27,"soh_true":0.98903,"soh_pred":0.98556,"rul_true":98.0,"rul_pred":73.22,"soc_err":3.036},{"cycle":28,"soh_true":0.98857,"soh_pred":0.98538,"rul_true":97.0,"rul_pred":73.62,"soc_err":3.064},{"cycle":29,"soh_true":0.98271,"soh_pred":0.98648,"rul_true":96.0,"rul_pred":76.86,"soc_err":3.004},{"cycle":30,"soh_true":0.98327,"soh_pred":0.98556,"rul_true":95.0,"rul_pred":70.58,"soc_err":2.762},{"cycle":31,"soh_true":1.00149,"soh_pred":0.97764,"rul_true":94.0,"rul_pred":67.88,"soc_err":3.392},{"cycle":32,"soh_true":0.99051,"soh_pred":0.97366,"rul_true":93.0,"rul_pred":81.7,"soc_err":2.72},{"cycle":33,"soh_true":0.9848,"soh_pred":0.97238,"rul_true":92.0,"rul_pred":79.08,"soc_err":2.65},{"cycle":34,"soh_true":0.98207,"soh_pred":0.97717,"rul_true":91.0,"rul_pred":84.97,"soc_err":2.781},{"cycle":35,"soh_true":0.97669,"soh_pred":0.97481,"rul_true":90.0,"rul_pred":81.76,"soc_err":2.691},{"cycle":36,"soh_true":0.97687,"soh_pred":0.97806,"rul_true":89.0,"rul_pred":84.01,"soc_err":1.906},{"cycle":37,"soh_true":0.97395,"soh_pred":0.97989,"rul_true":88.0,"rul_pred":84.02,"soc_err":2.334},{"cycle":38,"soh_true":0.96835,"soh_pred":0.97481,"rul_true":87.0,"rul_pred":80.08,"soc_err":2.318},{"cycle":39,"soh_true":0.96589,"soh_pred":0.97899,"rul_true":86.0,"rul_pred":83.46,"soc_err":2.372},{"cycle":40,"soh_true":0.96316,"soh_pred":0.97579,"rul_true":85.0,"rul_pred":75.26,"soc_err":2.059},{"cycle":41,"soh_true":0.96328,"soh_pred":0.96664,"rul_true":84.0,"rul_pred":83.14,"soc_err":1.981},{"cycle":42,"soh_true":0.96033,"soh_pred":0.96896,"rul_true":83.0,"rul_pred":82.64,"soc_err":1.803},{"cycle":43,"soh_true":0.96413,"soh_pred":0.96074,"rul_true":82.0,"rul_pred":78.82,"soc_err":1.224},{"cycle":44,"soh_true":0.96044,"soh_pred":0.97274,"rul_true":81.0,"rul_pred":76.99,"soc_err":2.036},{"cycle":45,"soh_true":0.95489,"soh_pred":0.95976,"rul_true":80.0,"rul_pred":68.2,"soc_err":2.155},{"cycle":46,"soh_true":0.9496,"soh_pred":0.95442,"rul_true":79.0,"rul_pred":68.83,"soc_err":2.067},{"cycle":47,"soh_true":0.94665,"soh_pred":0.9478,"rul_true":78.0,"rul_pred":68.14,"soc_err":1.935},{"cycle":48,"soh_true":0.96513,"soh_pred":0.96578,"rul_true":77.0,"rul_pred":67.6,"soc_err":2.42},{"cycle":49,"soh_true":0.96546,"soh_pred":0.96538,"rul_true":76.0,"rul_pred":73.65,"soc_err":2.229},{"cycle":50,"soh_true":0.95724,"soh_pred":0.96435,"rul_true":75.0,"rul_pred":74.88,"soc_err":1.716},{"cycle":51,"soh_true":0.95203,"soh_pred":0.96255,"rul_true":74.0,"rul_pred":75.64,"soc_err":1.668},{"cycle":52,"soh_true":0.94666,"soh_pred":0.95886,"rul_true":73.0,"rul_pred":67.37,"soc_err":1.828},{"cycle":53,"soh_true":0.94399,"soh_pred":0.95102,"rul_true":72.0,"rul_pred":68.51,"soc_err":1.458},{"cycle":54,"soh_true":0.9413,"soh_pred":0.9525,"rul_true":71.0,"rul_pred":67.93,"soc_err":1.835},{"cycle":55,"soh_true":0.93588,"soh_pred":0.9453,"rul_true":70.0,"rul_pred":69.87,"soc_err":1.699},{"cycle":56,"soh_true":0.93034,"soh_pred":0.94507,"rul_true":69.0,"rul_pred":66.28,"soc_err":1.801},{"cycle":57,"soh_true":0.93034,"soh_pred":0.93798,"rul_true":68.0,"rul_pred":63.88,"soc_err":1.651},{"cycle":58,"soh_true":0.92788,"soh_pred":0.9378,"rul_true":67.0,"rul_pred":59.94,"soc_err":1.774},{"cycle":59,"soh_true":0.92502,"soh_pred":0.94309,"rul_true":66.0,"rul_pred":54.89,"soc_err":1.922},{"cycle":60,"soh_true":0.91913,"soh_pred":0.92893,"rul_true":65.0,"rul_pred":55.31,"soc_err":1.807},{"cycle":61,"soh_true":0.91665,"soh_pred":0.93713,"rul_true":64.0,"rul_pred":57.12,"soc_err":1.645},{"cycle":62,"soh_true":0.91137,"soh_pred":0.91513,"rul_true":63.0,"rul_pred":55.31,"soc_err":1.613},{"cycle":63,"soh_true":0.91137,"soh_pred":0.92618,"rul_true":62.0,"rul_pred":51.49,"soc_err":1.849},{"cycle":64,"soh_true":0.90588,"soh_pred":0.91306,"rul_true":61.0,"rul_pred":48.65,"soc_err":1.728},{"cycle":65,"soh_true":0.90607,"soh_pred":0.91551,"rul_true":60.0,"rul_pred":49.89,"soc_err":1.704},{"cycle":66,"soh_true":0.90052,"soh_pred":0.90856,"rul_true":59.0,"rul_pred":48.12,"soc_err":1.682},{"cycle":67,"soh_true":0.89737,"soh_pred":0.89099,"rul_true":58.0,"rul_pred":44.27,"soc_err":1.806},{"cycle":68,"soh_true":0.89494,"soh_pred":0.88516,"rul_true":57.0,"rul_pred":48.4,"soc_err":1.853},{"cycle":69,"soh_true":0.8922,"soh_pred":0.88276,"rul_true":56.0,"rul_pred":43.9,"soc_err":1.821},{"cycle":70,"soh_true":0.88969,"soh_pred":0.90229,"rul_true":55.0,"rul_pred":41.7,"soc_err":1.684},{"cycle":71,"soh_true":0.88662,"soh_pred":0.87282,"rul_true":54.0,"rul_pred":42.35,"soc_err":1.881},{"cycle":72,"soh_true":0.88387,"soh_pred":0.87842,"rul_true":53.0,"rul_pred":37.46,"soc_err":1.622},{"cycle":73,"soh_true":0.8813,"soh_pred":0.87753,"rul_true":52.0,"rul_pred":37.88,"soc_err":1.615},{"cycle":74,"soh_true":0.8787,"soh_pred":0.87004,"rul_true":51.0,"rul_pred":35.5,"soc_err":1.604},{"cycle":75,"soh_true":0.87587,"soh_pred":0.8691,"rul_true":50.0,"rul_pred":36.39,"soc_err":1.479},{"cycle":76,"soh_true":0.87013,"soh_pred":0.86728,"rul_true":49.0,"rul_pred":37.96,"soc_err":1.5},{"cycle":77,"soh_true":0.87004,"soh_pred":0.86759,"rul_true":48.0,"rul_pred":35.61,"soc_err":1.463},{"cycle":78,"soh_true":0.87263,"soh_pred":0.88068,"rul_true":47.0,"rul_pred":33.91,"soc_err":1.64},{"cycle":79,"soh_true":0.86755,"soh_pred":0.86961,"rul_true":46.0,"rul_pred":28.87,"soc_err":1.202},{"cycle":80,"soh_true":0.86204,"soh_pred":0.86385,"rul_true":45.0,"rul_pred":30.29,"soc_err":0.841},{"cycle":81,"soh_true":0.8595,"soh_pred":0.86182,"rul_true":44.0,"rul_pred":33.09,"soc_err":0.899},{"cycle":82,"soh_true":0.85918,"soh_pred":0.86329,"rul_true":43.0,"rul_pred":32.83,"soc_err":1.111},{"cycle":83,"soh_true":0.85966,"soh_pred":0.866,"rul_true":42.0,"rul_pred":29.75,"soc_err":1.289},{"cycle":84,"soh_true":0.85654,"soh_pred":0.86431,"rul_true":41.0,"rul_pred":29.77,"soc_err":1.01},{"cycle":85,"soh_true":0.85112,"soh_pred":0.85937,"rul_true":40.0,"rul_pred":30.77,"soc_err":0.811},{"cycle":86,"soh_true":0.84859,"soh_pred":0.8563,"rul_true":39.0,"rul_pred":29.65,"soc_err":1.586},{"cycle":87,"soh_true":0.84875,"soh_pred":0.85687,"rul_true":38.0,"rul_pred":28.35,"soc_err":1.559},{"cycle":88,"soh_true":0.84853,"soh_pred":0.85741,"rul_true":37.0,"rul_pred":27.56,"soc_err":1.562},{"cycle":89,"soh_true":0.84579,"soh_pred":0.85629,"rul_true":36.0,"rul_pred":28.94,"soc_err":1.634},{"cycle":90,"soh_true":0.89799,"soh_pred":0.90406,"rul_true":35.0,"rul_pred":36.4,"soc_err":2.321},{"cycle":91,"soh_true":0.86459,"soh_pred":0.87876,"rul_true":34.0,"rul_pred":36.1,"soc_err":1.323},{"cycle":92,"soh_true":0.85914,"soh_pred":0.86764,"rul_true":33.0,"rul_pred":31.05,"soc_err":1.373},{"cycle":93,"soh_true":0.85377,"soh_pred":0.8634,"rul_true":32.0,"rul_pred":28.21,"soc_err":1.086},{"cycle":94,"soh_true":0.84809,"soh_pred":0.85937,"rul_true":31.0,"rul_pred":28.24,"soc_err":0.821},{"cycle":95,"soh_true":0.84566,"soh_pred":0.8583,"rul_true":30.0,"rul_pred":28.81,"soc_err":1.554},{"cycle":96,"soh_true":0.84298,"soh_pred":0.85675,"rul_true":29.0,"rul_pred":28.81,"soc_err":1.541},{"cycle":97,"soh_true":0.84012,"soh_pred":0.8525,"rul_true":28.0,"rul_pred":28.28,"soc_err":1.544},{"cycle":98,"soh_true":0.83759,"soh_pred":0.85245,"rul_true":27.0,"rul_pred":30.17,"soc_err":1.528},{"cycle":99,"soh_true":0.8347,"soh_pred":0.84663,"rul_true":26.0,"rul_pred":30.51,"soc_err":1.353},{"cycle":100,"soh_true":0.83495,"soh_pred":0.84432,"rul_true":25.0,"rul_pred":26.68,"soc_err":1.301},{"cycle":101,"soh_true":0.83229,"soh_pred":0.84413,"rul_true":24.0,"rul_pred":29.26,"soc_err":1.414},{"cycle":102,"soh_true":0.8293,"soh_pred":0.84331,"rul_true":23.0,"rul_pred":28.95,"soc_err":0.896},{"cycle":103,"soh_true":0.83214,"soh_pred":0.84497,"rul_true":22.0,"rul_pred":28.7,"soc_err":1.438},{"cycle":104,"soh_true":0.83746,"soh_pred":0.85501,"rul_true":21.0,"rul_pred":28.24,"soc_err":0.727},{"cycle":105,"soh_true":0.8323,"soh_pred":0.85022,"rul_true":20.0,"rul_pred":28.54,"soc_err":1.487},{"cycle":106,"soh_true":0.82936,"soh_pred":0.84222,"rul_true":19.0,"rul_pred":26.33,"soc_err":1.108},{"cycle":107,"soh_true":0.82412,"soh_pred":0.84285,"rul_true":18.0,"rul_pred":28.24,"soc_err":1.207},{"cycle":108,"soh_true":0.82092,"soh_pred":0.8427,"rul_true":17.0,"rul_pred":25.61,"soc_err":1.123},{"cycle":109,"soh_true":0.82153,"soh_pred":0.84175,"rul_true":16.0,"rul_pred":28.27,"soc_err":1.508},{"cycle":110,"soh_true":0.8213,"soh_pred":0.84238,"rul_true":15.0,"rul_pred":23.85,"soc_err":1.46},{"cycle":111,"soh_true":0.81583,"soh_pred":0.84288,"rul_true":14.0,"rul_pred":26.84,"soc_err":1.167},{"cycle":112,"soh_true":0.81288,"soh_pred":0.83883,"rul_true":13.0,"rul_pred":27.23,"soc_err":1.263},{"cycle":113,"soh_true":0.81297,"soh_pred":0.83831,"rul_true":12.0,"rul_pred":26.34,"soc_err":1.325},{"cycle":114,"soh_true":0.81306,"soh_pred":0.83723,"rul_true":11.0,"rul_pred":26.31,"soc_err":1.451},{"cycle":115,"soh_true":0.8103,"soh_pred":0.83225,"rul_true":10.0,"rul_pred":26.35,"soc_err":1.551},{"cycle":116,"soh_true":0.80752,"soh_pred":0.82238,"rul_true":9.0,"rul_pred":23.57,"soc_err":1.421},{"cycle":117,"soh_true":0.80485,"soh_pred":0.8161,"rul_true":8.0,"rul_pred":23.4,"soc_err":1.336},{"cycle":118,"soh_true":0.80483,"soh_pred":0.82185,"rul_true":7.0,"rul_pred":23.01,"soc_err":1.308},{"cycle":119,"soh_true":0.80501,"soh_pred":0.81943,"rul_true":6.0,"rul_pred":19.93,"soc_err":1.599},{"cycle":120,"soh_true":0.81565,"soh_pred":0.83926,"rul_true":5.0,"rul_pred":21.14,"soc_err":1.528},{"cycle":121,"soh_true":0.8184,"soh_pred":0.8449,"rul_true":4.0,"rul_pred":16.21,"soc_err":1.502},{"cycle":122,"soh_true":0.81015,"soh_pred":0.83866,"rul_true":3.0,"rul_pred":21.35,"soc_err":1.327},{"cycle":123,"soh_true":0.80481,"soh_pred":0.81653,"rul_true":2.0,"rul_pred":19.77,"soc_err":1.195},{"cycle":124,"soh_true":0.80173,"soh_pred":0.81621,"rul_true":1.0,"rul_pred":17.1,"soc_err":1.029},{"cycle":125,"soh_true":0.79929,"soh_pred":0.81442,"rul_true":0.0,"rul_pred":13.81,"soc_err":1.049},{"cycle":126,"soh_true":0.79643,"soh_pred":0.81385,"rul_true":null,"rul_pred":13.37,"soc_err":1.011},{"cycle":127,"soh_true":0.79379,"soh_pred":0.81018,"rul_true":null,"rul_pred":11.13,"soc_err":0.927},{"cycle":128,"soh_true":0.79356,"soh_pred":0.80245,"rul_true":null,"rul_pred":9.76,"soc_err":1.111},{"cycle":129,"soh_true":0.79094,"soh_pred":0.802,"rul_true":null,"rul_pred":13.16,"soc_err":1.169},{"cycle":130,"soh_true":0.7883,"soh_pred":0.80237,"rul_true":null,"rul_pred":12.36,"soc_err":1.092},{"cycle":131,"soh_true":0.78844,"soh_pred":0.80245,"rul_true":null,"rul_pred":8.65,"soc_err":1.02},{"cycle":132,"soh_true":0.78535,"soh_pred":0.80477,"rul_true":null,"rul_pred":6.2,"soc_err":1.147},{"cycle":133,"soh_true":0.78797,"soh_pred":0.80393,"rul_true":null,"rul_pred":9.71,"soc_err":0.9},{"cycle":134,"soh_true":0.7966,"soh_pred":0.81608,"rul_true":null,"rul_pred":5.64,"soc_err":1.029},{"cycle":135,"soh_true":0.78806,"soh_pred":0.80256,"rul_true":null,"rul_pred":5.47,"soc_err":1.216},{"cycle":136,"soh_true":0.78542,"soh_pred":0.80475,"rul_true":null,"rul_pred":4.78,"soc_err":1.155},{"cycle":137,"soh_true":0.78274,"soh_pred":0.80023,"rul_true":null,"rul_pred":6.06,"soc_err":0.992},{"cycle":138,"soh_true":0.78283,"soh_pred":0.80373,"rul_true":null,"rul_pred":2.74,"soc_err":0.861},{"cycle":139,"soh_true":0.78005,"soh_pred":0.80457,"rul_true":null,"rul_pred":4.18,"soc_err":1.099},{"cycle":140,"soh_true":0.77726,"soh_pred":0.80096,"rul_true":null,"rul_pred":4.54,"soc_err":0.923},{"cycle":141,"soh_true":0.77456,"soh_pred":0.7999,"rul_true":null,"rul_pred":4.21,"soc_err":0.992},{"cycle":142,"soh_true":0.77173,"soh_pred":0.7996,"rul_true":null,"rul_pred":4.71,"soc_err":0.999},{"cycle":143,"soh_true":0.77186,"soh_pred":0.79957,"rul_true":null,"rul_pred":4.84,"soc_err":0.998},{"cycle":144,"soh_true":0.76931,"soh_pred":0.79941,"rul_true":null,"rul_pred":1.64,"soc_err":0.971},{"cycle":145,"soh_true":0.76928,"soh_pred":0.7979,"rul_true":null,"rul_pred":4.92,"soc_err":1.043},{"cycle":146,"soh_true":0.76642,"soh_pred":0.79814,"rul_true":null,"rul_pred":5.45,"soc_err":1.046},{"cycle":147,"soh_true":0.76369,"soh_pred":0.79814,"rul_true":null,"rul_pred":6.63,"soc_err":1.039},{"cycle":148,"soh_true":0.76399,"soh_pred":0.79849,"rul_true":null,"rul_pred":5.33,"soc_err":1.029},{"cycle":149,"soh_true":0.76372,"soh_pred":0.7987,"rul_true":null,"rul_pred":4.89,"soc_err":1.058},{"cycle":150,"soh_true":0.76668,"soh_pred":0.79871,"rul_true":null,"rul_pred":8.4,"soc_err":1.035},{"cycle":151,"soh_true":0.78015,"soh_pred":0.79779,"rul_true":null,"rul_pred":2.61,"soc_err":0.865},{"cycle":152,"soh_true":0.772,"soh_pred":0.79961,"rul_true":null,"rul_pred":4.84,"soc_err":1.009},{"cycle":153,"soh_true":0.76948,"soh_pred":0.79719,"rul_true":null,"rul_pred":1.81,"soc_err":0.934},{"cycle":154,"soh_true":0.76664,"soh_pred":0.79861,"rul_true":null,"rul_pred":2.34,"soc_err":0.958},{"cycle":155,"soh_true":0.76124,"soh_pred":0.79905,"rul_true":null,"rul_pred":2.54,"soc_err":0.98},{"cycle":156,"soh_true":0.76133,"soh_pred":0.79793,"rul_true":null,"rul_pred":5.05,"soc_err":1.052},{"cycle":157,"soh_true":0.75838,"soh_pred":0.79861,"rul_true":null,"rul_pred":4.52,"soc_err":1.027},{"cycle":158,"soh_true":0.75829,"soh_pred":0.79083,"rul_true":null,"rul_pred":4.57,"soc_err":1.251},{"cycle":159,"soh_true":0.75572,"soh_pred":0.79369,"rul_true":null,"rul_pred":5.09,"soc_err":1.88},{"cycle":160,"soh_true":0.7531,"soh_pred":0.79296,"rul_true":null,"rul_pred":3.0,"soc_err":1.949},{"cycle":161,"soh_true":0.75323,"soh_pred":0.79183,"rul_true":null,"rul_pred":4.77,"soc_err":1.746},{"cycle":162,"soh_true":0.75018,"soh_pred":0.7911,"rul_true":null,"rul_pred":4.47,"soc_err":1.47},{"cycle":163,"soh_true":0.75026,"soh_pred":0.78359,"rul_true":null,"rul_pred":4.77,"soc_err":1.428},{"cycle":164,"soh_true":0.7477,"soh_pred":0.78312,"rul_true":null,"rul_pred":5.09,"soc_err":1.486},{"cycle":165,"soh_true":0.74779,"soh_pred":0.78355,"rul_true":null,"rul_pred":4.77,"soc_err":1.508},{"cycle":166,"soh_true":0.74466,"soh_pred":0.78263,"rul_true":null,"rul_pred":4.84,"soc_err":1.594},{"cycle":167,"soh_true":0.756,"soh_pred":0.79749,"rul_true":null,"rul_pred":2.87,"soc_err":1.004},{"cycle":168,"soh_true":0.76168,"soh_pred":0.79602,"rul_true":null,"rul_pred":2.02,"soc_err":0.891}];
+const $ = id => document.getElementById(id);
+
+function fmt(x, d){ return (x === null || x === undefined) ? '—' : Number(x).toFixed(d); }
+function mmss(sec){
+  if (sec === null || sec === undefined) return '—';
+  const m = Math.floor(sec / 60), s = Math.floor(sec % 60);
+  return m + ':' + String(s).padStart(2, '0');
+}
+
+/* ---------------- test battery (live) ---------------- */
+const MODE_TEXT = {
+  'CHARGING': 'Current is flowing into the battery.',
+  'DISCHARGING': 'Current is flowing out of the battery into the load.',
+  'RESTING': 'No current flowing.',
+  'FINISHED': 'The discharge has finished.',
+  'NO DATA': 'No readings are arriving.'
+};
+
+function render(s){
+  const charging = s.kind === 'charge';
+  const m = $('mode'); m.textContent = s.mode; m.className = 'badge ' + s.mode.replace(' ', '_');
+  $('modetext').textContent = MODE_TEXT[s.mode] || '';
+  $('testid').textContent = s.test_id || '—';
+  $('src').textContent = s.source === 'aws' ? 'AWS DynamoDB' : 'CSV file';
+  const lk = $('link');
+  if (s.link.ok === false){ lk.textContent = 'link error: ' + (s.link.error || ''); lk.style.color = 'var(--crit)'; }
+  else if (s.link.ok === true){ lk.textContent = s.samples + ' readings received'; lk.style.color = ''; }
+  else { lk.textContent = 'connecting…'; lk.style.color = ''; }
+
+  const a = $('alarms');
+  a.innerHTML = '';
+  s.alarms.forEach(al => {
+    const d = document.createElement('div'); d.className = 'alarm ' + al.level; d.textContent = al.level + ': ' + al.text;
+    d.style.marginBottom = '8px'; a.appendChild(d);
+  });
+
+  const al = $('alarmlist'); al.innerHTML = '';
+  if (s.alarms.length){
+    $('alarmtag').textContent = s.alarms.length + ' active';
+    s.alarms.forEach(x => { const d = document.createElement('div'); d.className = 'alarm ' + x.level; d.textContent = x.level + ': ' + x.text; d.style.marginBottom = '6px'; al.appendChild(d); });
+  } else {
+    $('alarmtag').textContent = 'all clear';
+    const d = document.createElement('div'); d.textContent = s.mode === 'NO DATA' ? 'No readings yet, so nothing to check.' : 'No active alarms.'; al.appendChild(d);
+  }
+
+  const L = s.live;
+  $('tv').textContent = L ? fmt(L.voltage, 3) : '—';
+  $('ti').textContent = L ? fmt(L.current, 3) : '—';
+  $('tidir').textContent = (L && L.current > 0.05) ? (charging ? 'into the battery' : 'out of the battery') : '';
+  $('tt').textContent = L ? fmt(L.temp, 1) : '—';
+  $('tahl').textContent = charging ? 'Charge accepted' : 'Charge delivered';
+  $('tah').textContent = L ? fmt(L.ah, 3) : '—';
+  $('tp').textContent = L ? fmt(L.power, 2) : '—';
+  $('te').textContent = L ? mmss(L.time_s) : '—';
+
+  /* ML SOC */
+  $('socml').textContent = (L && L.soc_ml !== null) ? fmt(L.soc_ml, 1) : '—';
+  $('mlbar').style.width = (L && L.soc_ml !== null ? Math.max(0, Math.min(100, L.soc_ml)) : 0) + '%';
+  if (charging){
+    $('mlnote').textContent = 'The NASA SOC model was trained on discharges, so it shows no value while charging.';
+  } else if (s.ml.ok){
+    $('mlnote').textContent = '';
+  } else {
+    $('mlnote').textContent = 'Unavailable: ' + String(s.ml.error || '').slice(0, 140);
+  }
+
+}
+
+/* ---------------- NASA dataset ---------------- */
+let selCycle = null;
+function mean(a){ const v = a.filter(x => x !== null && x !== undefined); return v.length ? v.reduce((p, c) => p + c, 0) / v.length : null; }
+
+function nasaSummary(){
+  if (!NASA.length) return;
+  const socE = mean(NASA.map(r => r.soc_err));
+  const sohE = mean(NASA.map(r => (r.soh_pred === null || r.soh_true === null) ? null : 100 * Math.abs(r.soh_pred - r.soh_true) / r.soh_true));
+  const both = NASA.filter(r => r.rul_true !== null && r.rul_pred !== null);
+  const rulE = mean(both.map(r => Math.abs(r.rul_pred - r.rul_true)));
+  const rulMean = mean(both.map(r => r.rul_true));
+  $('a_soc').textContent = fmt(socE, 2) + ' % points';
+  $('a_soh').textContent = fmt(sohE, 2) + ' %';
+  $('a_rul').textContent = fmt(rulE, 1) + ' cycles (about ' + fmt(100 * rulE / rulMean, 0) + ' % of the average true RUL)';
+}
+
+function nasaPick(){
+  const r = NASA.find(x => x.cycle === selCycle);
+  if (!r) return;
+  $('cycn').textContent = r.cycle;
+  $('c_soc').textContent = fmt(r.soc_err, 2);
+  $('c_sohp').textContent = r.soh_pred === null ? '—' : fmt(100 * r.soh_pred, 1) + ' %';
+  $('c_soht').textContent = r.soh_true === null ? '—' : fmt(100 * r.soh_true, 1) + ' %';
+  $('c_sohe').textContent = (r.soh_pred === null || r.soh_true === null) ? '—'
+    : fmt(100 * Math.abs(r.soh_pred - r.soh_true) / r.soh_true, 2);
+  $('c_rulp').textContent = r.rul_pred === null ? '—' : fmt(r.rul_pred, 1);
+  $('c_rult').textContent = r.rul_true === null ? '—' : fmt(r.rul_true, 0);
+  if (r.rul_pred === null || r.rul_true === null){
+    $('c_rule').textContent = '—'; $('c_rulpct').textContent = 'No RUL value for this cycle in the data.';
+  } else {
+    const e = Math.abs(r.rul_pred - r.rul_true);
+    $('c_rule').textContent = fmt(e, 1);
+    $('c_rulpct').textContent = r.rul_true > 0 ? 'That is ' + fmt(100 * e / r.rul_true, 0) + ' % of the true value.' : '';
+  }
+}
+
+function initNasa(){
+  if (!NASA.length) return;
+  const sl = $('cyc');
+  sl.min = NASA[0].cycle; sl.max = NASA[NASA.length - 1].cycle;
+  selCycle = NASA[Math.floor(NASA.length / 2)].cycle;
+  sl.value = selCycle;
+  sl.addEventListener('input', () => { selCycle = Number(sl.value); nasaPick(); });
+  nasaSummary();
+  nasaPick();
+}
+
+async function tick(){
+  try {
+    const resp = await fetch('/api/state', {cache: 'no-store'});
+    render(await resp.json());
+  } catch (e){
+    $('link').textContent = 'dashboard server not reachable'; $('link').style.color = 'var(--crit)';
+  }
+}
+initNasa();
+setInterval(tick, 1000);
+tick();
+</script>
+</body>
+</html>
